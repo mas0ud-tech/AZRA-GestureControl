@@ -12,7 +12,7 @@ static const char *AZRAPreferenceNotification =
 
 @implementation AZRAControlCenterModule
 
-#pragma mark - State
+#pragma mark - Module State
 
 - (BOOL)isSelected {
 
@@ -46,16 +46,17 @@ static const char *AZRAPreferenceNotification =
                       atomically:YES];
 
     if (!saved) {
-        NSLog(@"[AZRA Gesture] Could not save Control Center state.");
+        NSLog(@"[AZRA Gesture] Failed to save preferences.");
         return;
     }
 
     notify_post(AZRAPreferenceNotification);
 
-    NSLog(@"[AZRA Gesture] Control Center state: %d", selected);
+    NSLog(@"[AZRA Gesture] Control Center state: %d",
+          selected);
 }
 
-#pragma mark - Icons
+#pragma mark - Module Appearance
 
 - (UIImage *)iconGlyph {
 
