@@ -2,6 +2,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+
 <plist version="1.0">
 <dict>
 
@@ -9,7 +10,7 @@
     <string>com.azra.gesturecontrol.controlcenter</string>
 
     <key>CFBundleName</key>
-    <string>AZRA Gesture Control</string>
+    <string>AZRAControlCenter</string>
 
     <key>CFBundleDisplayName</key>
     <string>AZRA Gesture Control</string>
@@ -25,24 +26,6 @@
 
     <key>NSPrincipalClass</key>
     <string>AZRAControlCenterModule</string>
-
-    <key>CCSModuleSize</key>
-    <dict>
-        <key>Portrait</key>
-        <dict>
-            <key>Height</key>
-            <integer>2</integer>
-            <key>Width</key>
-            <integer>2</integer>
-        </dict>
-        <key>Landscape</key>
-        <dict>
-            <key>Height</key>
-            <integer>2</integer>
-            <key>Width</key>
-            <integer>2</integer>
-        </dict>
-    </dict>
 
 </dict>
 </plist>
