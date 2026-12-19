@@ -1,8 +1,19 @@
 
 #import "AZGestureEngine.h"
+
 #import <Vision/Vision.h>
-#import <ImageIO/ImageIO.h>
+#import <CoreMedia/CoreMedia.h>
+#import <UIKit/UIKit.h>
 #import <math.h>
+
+static const CGFloat AZRA_MIN_POINT_CONFIDENCE = 0.40f;
+static const CGFloat AZRA_MIN_CIRCLE_RADIUS = 0.08f;
+static const CGFloat AZRA_MAX_CIRCLE_RADIUS = 0.65f;
+static const CGFloat AZRA_CIRCLE_TRIGGER_ANGLE = 2.0f * M_PI;
+static const CGFloat AZRA_SWIPE_THRESHOLD = 0.28f;
+
+static const NSTimeInterval AZRA_GESTURE_COOLDOWN = 0.65;
+static const NSTimeInterval AZRA_SWIPE_MAX_DURATION = 0.85;
 
 @interface AZGestureEngine ()
 
@@ -10,9 +21,14 @@
 
 @property (nonatomic, assign) CGPoint previousFingerPosition;
 @property (nonatomic, assign) CGPoint previousPalmPosition;
+@property (nonatomic, assign) BOOL hasPreviousPosition;
 
 @property (nonatomic, assign) CGFloat accumulatedRotation;
-@property (nonatomic, assign) BOOL hasPreviousPosition;
+
+@property (nonatomic, assign) CGPoint swipeStartPosition;
+@property (nonatomic, assign) BOOL hasSwipeStart;
+@property (nonatomic, assign) NSTimeInterval swipeStartTime;
+
 @property (nonatomic, assign) BOOL palmWasOpen;
 
 @property (nonatomic, assign) NSTimeInterval lastGestureTime;
@@ -41,31 +57,48 @@
         _handRequest = [[VNDetectHumanHandPoseRequest alloc] init];
         _handRequest.maximumHandCount = 1;
 
-        _hasPreviousPosition = NO;
-        _accumulatedRotation = 0;
-        _lastGestureTime = 0;
+        [self resetTrackingState];
     }
 
     return self;
 }
 
+#pragma mark - Recognition Control
+
 - (void)startRecognition {
+    if (self.enabled) {
+        return;
+    }
+
     self.enabled = YES;
-    self.hasPreviousPosition = NO;
-    self.accumulatedRotation = 0;
-    self.palmWasOpen = NO;
+    [self resetTrackingState];
 
     NSLog(@"[AZRA Gesture] Recognition started.");
 }
 
 - (void)stopRecognition {
     self.enabled = NO;
-    self.hasPreviousPosition = NO;
-    self.accumulatedRotation = 0;
-    self.palmWasOpen = NO;
+    [self resetTrackingState];
 
     NSLog(@"[AZRA Gesture] Recognition stopped.");
 }
+
+- (void)resetTrackingState {
+    self.previousFingerPosition = CGPointZero;
+    self.previousPalmPosition = CGPointZero;
+    self.hasPreviousPosition = NO;
+
+    self.accumulatedRotation = 0;
+
+    self.swipeStartPosition = CGPointZero;
+    self.hasSwipeStart = NO;
+    self.swipeStartTime = 0;
+
+    self.palmWasOpen = NO;
+    self.lastGestureTime = 0;
+}
+
+#pragma mark - Sample Processing
 
 - (void)processSampleBuffer:(CMSampleBufferRef)sampleBuffer {
 
@@ -73,15 +106,27 @@
         return;
     }
 
+    CVPixelBufferRef pixelBuffer =
+        CMSampleBufferGetImageBuffer(sampleBuffer);
+
+    if (!pixelBuffer) {
+        return;
+    }
+
     VNImageRequestHandler *handler =
         [[VNImageRequestHandler alloc]
-            initWithCMSampleBuffer:sampleBuffer
-                           options:@{}];
+            initWithCVPixelBuffer:pixelBuffer
+                      options:@{}];
 
     NSError *error = nil;
 
-    if (![handler performRequests:@[self.handRequest]
-                            error:&error]) {
+    BOOL success =
+        [handler performRequests:@[self.handRequest]
+                           error:&error];
+
+    if (!success || error) {
+        NSLog(@"[AZRA Gesture] Vision error: %@", error);
+        [self resetTrackingState];
         return;
     }
 
@@ -89,203 +134,270 @@
         self.handRequest.results;
 
     if (observations.count == 0) {
-        self.hasPreviousPosition = NO;
-        self.accumulatedRotation = 0;
-        self.palmWasOpen = NO;
+        [self resetTrackingState];
         return;
     }
 
     VNHumanHandPoseObservation *hand = observations.firstObject;
 
+    [self analyzeHand:hand];
+}
+
+#pragma mark - Hand Analysis
+
+- (void)analyzeHand:(VNHumanHandPoseObservation *)hand {
+
+    NSError *error = nil;
+
     VNRecognizedPoint *wrist =
         [hand recognizedPointForJointName:
             VNHumanHandPoseObservationJointNameWrist
-            error:nil];
+                                    error:&error];
 
     VNRecognizedPoint *indexTip =
         [hand recognizedPointForJointName:
             VNHumanHandPoseObservationJointNameIndexTip
-            error:nil];
-
-    VNRecognizedPoint *indexMCP =
-        [hand recognizedPointForJointName:
-            VNHumanHandPoseObservationJointNameIndexMCP
-            error:nil];
+                                    error:&error];
 
     VNRecognizedPoint *middleMCP =
         [hand recognizedPointForJointName:
             VNHumanHandPoseObservationJointNameMiddleMCP
-            error:nil];
+                                    error:&error];
 
     VNRecognizedPoint *middleTip =
         [hand recognizedPointForJointName:
             VNHumanHandPoseObservationJointNameMiddleTip
-            error:nil];
+                                    error:&error];
 
     VNRecognizedPoint *ringTip =
         [hand recognizedPointForJointName:
             VNHumanHandPoseObservationJointNameRingTip
-            error:nil];
+                                    error:&error];
 
     VNRecognizedPoint *littleTip =
         [hand recognizedPointForJointName:
             VNHumanHandPoseObservationJointNameLittleTip
-            error:nil];
+                                    error:&error];
 
-    if (!wrist || !indexTip || !indexMCP || !middleMCP ||
+    if (!wrist || !indexTip || !middleMCP ||
         !middleTip || !ringTip || !littleTip) {
+
+        [self resetTrackingState];
         return;
     }
 
-    if (wrist.confidence < 0.4 ||
-        indexTip.confidence < 0.5) {
+    if (wrist.confidence < AZRA_MIN_POINT_CONFIDENCE ||
+        indexTip.confidence < AZRA_MIN_POINT_CONFIDENCE ||
+        middleMCP.confidence < AZRA_MIN_POINT_CONFIDENCE ||
+        middleTip.confidence < AZRA_MIN_POINT_CONFIDENCE ||
+        ringTip.confidence < AZRA_MIN_POINT_CONFIDENCE ||
+        littleTip.confidence < AZRA_MIN_POINT_CONFIDENCE) {
+
+        [self resetTrackingState];
         return;
     }
 
-    CGPoint finger = indexTip.location;
+    CGPoint wristPosition = wrist.location;
+    CGPoint fingerPosition = indexTip.location;
 
-    CGPoint palm = CGPointMake(
-        (wrist.location.x +
-         indexMCP.location.x +
-         middleMCP.location.x) / 3.0,
-
-        (wrist.location.y +
-         indexMCP.location.y +
-         middleMCP.location.y) / 3.0
+    CGPoint palmPosition = CGPointMake(
+        (wrist.location.x + middleMCP.location.x) / 2.0,
+        (wrist.location.y + middleMCP.location.y) / 2.0
     );
 
-    [self detectCircularGestureWithFinger:finger
-                                      palm:palm];
-
-    [self detectSwipeWithPalm:palm];
-
-    [self detectOpenPalmWithWrist:wrist.location
+    BOOL openPalm =
+        [self isOpenPalmWithWrist:wristPosition
                         middleTip:middleTip.location
                           ringTip:ringTip.location
                          littleTip:littleTip.location];
-}
 
-- (void)detectCircularGestureWithFinger:(CGPoint)finger
-                                   palm:(CGPoint)palm {
-
-    if (!self.hasPreviousPosition) {
-        self.previousFingerPosition = finger;
-        self.previousPalmPosition = palm;
-        self.hasPreviousPosition = YES;
-        return;
-    }
-
-    CGFloat dx = finger.x - palm.x;
-    CGFloat dy = finger.y - palm.y;
-
-    CGFloat previousDX =
-        self.previousFingerPosition.x -
-        self.previousPalmPosition.x;
-
-    CGFloat previousDY =
-        self.previousFingerPosition.y -
-        self.previousPalmPosition.y;
-
-    CGFloat angle = atan2(dy, dx);
-    CGFloat previousAngle = atan2(previousDY, previousDX);
-
-    CGFloat delta = angle - previousAngle;
-
-    while (delta > M_PI) delta -= 2 * M_PI;
-    while (delta < -M_PI) delta += 2 * M_PI;
-
-    CGFloat radius = hypot(dx, dy);
-
-    if (radius > 0.08 && radius < 0.65) {
-        self.accumulatedRotation += delta;
-    } else {
-        self.accumulatedRotation = 0;
-    }
-
-    self.previousFingerPosition = finger;
-    self.previousPalmPosition = palm;
-
-    if (self.accumulatedRotation > 2.5) {
-        [self emitGesture:AZGestureTypeVolumeUp];
-        self.accumulatedRotation = 0;
-    }
-    else if (self.accumulatedRotation < -2.5) {
-        [self emitGesture:AZGestureTypeVolumeDown];
-        self.accumulatedRotation = 0;
-    }
-}
-
-- (void)detectSwipeWithPalm:(CGPoint)palm {
-
-    static CGPoint previousPalm = {0, 0};
-
-    CGFloat movement = palm.x - previousPalm.x;
-
-    if (fabs(movement) > 0.30) {
-
-        if (movement > 0) {
-            [self emitGesture:AZGestureTypeNextTrack];
-        } else {
-            [self emitGesture:AZGestureTypePreviousTrack];
-        }
-    }
-
-    previousPalm = palm;
-}
-
-- (void)detectOpenPalmWithWrist:(CGPoint)wrist
-                      middleTip:(CGPoint)middle
-                        ringTip:(CGPoint)ring
-                       littleTip:(CGPoint)little {
-
-    CGFloat middleDistance = hypot(
-        middle.x - wrist.x,
-        middle.y - wrist.y
-    );
-
-    CGFloat ringDistance = hypot(
-        ring.x - wrist.x,
-        ring.y - wrist.y
-    );
-
-    CGFloat littleDistance = hypot(
-        little.x - wrist.x,
-        little.y - wrist.y
-    );
-
-    BOOL isOpen =
-        middleDistance > 0.25 &&
-        ringDistance > 0.22 &&
-        littleDistance > 0.20;
-
-    if (isOpen && !self.palmWasOpen) {
+    // Open palm: Play / Pause.
+    if (openPalm && !self.palmWasOpen) {
         [self emitGesture:AZGestureTypePlayPause];
     }
 
-    self.palmWasOpen = isOpen;
+    self.palmWasOpen = openPalm;
+
+    if (!self.hasPreviousPosition) {
+        self.previousFingerPosition = fingerPosition;
+        self.previousPalmPosition = palmPosition;
+        self.hasPreviousPosition = YES;
+
+        self.swipeStartPosition = palmPosition;
+        self.swipeStartTime = [NSDate timeIntervalSinceReferenceDate];
+        self.hasSwipeStart = YES;
+
+        return;
+    }
+
+    [self detectCircularGestureWithFinger:fingerPosition
+                                    palm:palmPosition];
+
+    [self detectSwipeWithPalm:palmPosition];
+
+    self.previousFingerPosition = fingerPosition;
+    self.previousPalmPosition = palmPosition;
 }
 
-- (void)emitGesture:(AZGestureType)gesture {
+#pragma mark - Open Palm Detection
+
+- (BOOL)isOpenPalmWithWrist:(CGPoint)wrist
+                  middleTip:(CGPoint)middle
+                    ringTip:(CGPoint)ring
+                   littleTip:(CGPoint)little {
+
+    CGFloat middleDistance = [self distanceBetween:wrist and:middle];
+    CGFloat ringDistance = [self distanceBetween:wrist and:ring];
+    CGFloat littleDistance = [self distanceBetween:wrist and:little];
+
+    return (
+        middleDistance > 0.30 &&
+        ringDistance > 0.25 &&
+        littleDistance > 0.22
+    );
+}
+
+#pragma mark - Circular Gesture Detection
+
+- (void)detectCircularGestureWithFinger:(CGPoint)finger
+                                  palm:(CGPoint)palm {
+
+    CGFloat deltaX = finger.x - palm.x;
+    CGFloat deltaY = finger.y - palm.y;
+
+    CGFloat radius = sqrt(deltaX * deltaX + deltaY * deltaY);
+
+    if (radius < AZRA_MIN_CIRCLE_RADIUS ||
+        radius > AZRA_MAX_CIRCLE_RADIUS) {
+
+        self.accumulatedRotation = 0;
+        return;
+    }
+
+    CGFloat previousDeltaX =
+        self.previousFingerPosition.x - self.previousPalmPosition.x;
+
+    CGFloat previousDeltaY =
+        self.previousFingerPosition.y - self.previousPalmPosition.y;
+
+    CGFloat previousRadius =
+        sqrt(previousDeltaX * previousDeltaX +
+             previousDeltaY * previousDeltaY);
+
+    if (previousRadius < AZRA_MIN_CIRCLE_RADIUS ||
+        previousRadius > AZRA_MAX_CIRCLE_RADIUS) {
+
+        self.accumulatedRotation = 0;
+        return;
+    }
+
+    CGFloat previousAngle = atan2(previousDeltaY, previousDeltaX);
+    CGFloat currentAngle = atan2(deltaY, deltaX);
+
+    CGFloat angleDifference = currentAngle - previousAngle;
+
+    while (angleDifference > M_PI) {
+        angleDifference -= 2.0 * M_PI;
+    }
+
+    while (angleDifference < -M_PI) {
+        angleDifference += 2.0 * M_PI;
+    }
+
+    self.accumulatedRotation += angleDifference;
+
+    if (self.accumulatedRotation >= AZRA_CIRCLE_TRIGGER_ANGLE) {
+
+        self.accumulatedRotation = 0;
+        [self emitGesture:AZGestureTypeVolumeUp];
+
+    } else if (self.accumulatedRotation <= -AZRA_CIRCLE_TRIGGER_ANGLE) {
+
+        self.accumulatedRotation = 0;
+        [self emitGesture:AZGestureTypeVolumeDown];
+    }
+}
+
+#pragma mark - Swipe Detection
+
+- (void)detectSwipeWithPalm:(CGPoint)palm) {
 
     NSTimeInterval now =
         [NSDate timeIntervalSinceReferenceDate];
 
-    if (now - self.lastGestureTime < 0.8) {
+    if (!self.hasSwipeStart) {
+        self.swipeStartPosition = palm;
+        self.swipeStartTime = now;
+        self.hasSwipeStart = YES;
+        return;
+    }
+
+    NSTimeInterval duration = now - self.swipeStartTime;
+
+    if (duration > AZRA_SWIPE_MAX_DURATION) {
+        self.swipeStartPosition = palm;
+        self.swipeStartTime = now;
+        return;
+    }
+
+    CGFloat horizontalMovement =
+        palm.x - self.swipeStartPosition.x;
+
+    if (fabs(horizontalMovement) < AZRA_SWIPE_THRESHOLD) {
+        return;
+    }
+
+    if (horizontalMovement > 0) {
+        [self emitGesture:AZGestureTypeNextTrack];
+    } else {
+        [self emitGesture:AZGestureTypePreviousTrack];
+    }
+
+    self.swipeStartPosition = palm;
+    self.swipeStartTime = now;
+}
+
+#pragma mark - Gesture Dispatch
+
+- (void)emitGesture:(AZGestureType)gesture {
+
+    if (!self.enabled || gesture == AZGestureTypeNone) {
+        return;
+    }
+
+    NSTimeInterval now =
+        [NSDate timeIntervalSinceReferenceDate];
+
+    if (now - self.lastGestureTime < AZRA_GESTURE_COOLDOWN) {
         return;
     }
 
     self.lastGestureTime = now;
 
+    NSLog(@"[AZRA Gesture] Gesture recognized: %ld",
+          (long)gesture);
+
     id<AZGestureEngineDelegate> delegate = self.delegate;
 
-    if (delegate) {
+    if (delegate &&
+        [delegate respondsToSelector:
+            @selector(gestureEngineDidRecognizeGesture:)]) {
+
         dispatch_async(dispatch_get_main_queue(), ^{
             [delegate gestureEngineDidRecognizeGesture:gesture];
         });
     }
+}
 
-    NSLog(@"[AZRA Gesture] Gesture detected: %ld",
-          (long)gesture);
+#pragma mark - Geometry
+
+- (CGFloat)distanceBetween:(CGPoint)first
+                       and:(CGPoint)second {
+
+    CGFloat dx = first.x - second.x;
+    CGFloat dy = first.y - second.y;
+
+    return sqrt(dx * dx + dy * dy);
 }
 
 @end
