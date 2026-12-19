@@ -1,19 +1,30 @@
+
 #import "AZGestureCoordinator.h"
+
 #import "AZCameraManager.h"
 #import "AZMediaController.h"
+#import "AZGestureEngine.h"
+#import "AZMediaMonitor.h"
+
 #import <UIKit/UIKit.h>
 
 @interface AZGestureCoordinator ()
 
 @property (nonatomic, assign, readwrite, getter=isActive) BOOL active;
+
 @property (nonatomic, assign) BOOL playbackActive;
 @property (nonatomic, assign) BOOL deviceLocked;
+@property (nonatomic, assign) BOOL appInForeground;
+@property (nonatomic, assign) BOOL processingActive;
 
 @end
 
 @implementation AZGestureCoordinator
 
+#pragma mark - Initialization
+
 + (instancetype)sharedCoordinator {
+
     static AZGestureCoordinator *coordinator;
     static dispatch_once_t onceToken;
 
@@ -25,180 +36,245 @@
 }
 
 - (instancetype)init {
+
     self = [super init];
 
     if (self) {
         _active = NO;
         _playbackActive = NO;
         _deviceLocked = NO;
+        _processingActive = NO;
+
+        UIApplicationState state =
+            [UIApplication sharedApplication].applicationState;
+
+        _appInForeground = (state == UIApplicationStateActive);
     }
 
     return self;
 }
 
+#pragma mark - Start / Stop
+
 - (void)start {
-    dispatch_async(dispatch_get_main_queue(), ^{
 
-        if (self.active) {
-            return;
-        }
+    if (self.active) {
+        [self updateOperatingState];
+        return;
+    }
 
-        self.active = YES;
+    self.active = YES;
 
-        [AZGestureEngine sharedEngine].delegate = self;
-        [AZMediaMonitor sharedMonitor].delegate = self;
+    AZGestureEngine *engine =
+        [AZGestureEngine sharedEngine];
 
-        [[AZMediaMonitor sharedMonitor] startMonitoring];
+    AZMediaMonitor *monitor =
+        [AZMediaMonitor sharedMonitor];
 
-        NSNotificationCenter *center =
-            [NSNotificationCenter defaultCenter];
+    engine.delegate = self;
+    monitor.delegate = self;
 
-        [center addObserver:self
-                   selector:@selector(deviceWillLock)
-                       name:UIApplicationProtectedDataWillBecomeUnavailable
-                     object:nil];
+    NSNotificationCenter *center =
+        [NSNotificationCenter defaultCenter];
 
-        [center addObserver:self
-                   selector:@selector(deviceDidUnlock)
-                       name:UIApplicationProtectedDataDidBecomeAvailable
-                     object:nil];
+    [center addObserver:self
+               selector:@selector(applicationWillEnterBackground:)
+                   name:UIApplicationDidEnterBackgroundNotification
+                 object:nil];
 
-        [center addObserver:self
-                   selector:@selector(applicationDidEnterBackground)
-                       name:UIApplicationDidEnterBackgroundNotification
-                     object:nil];
+    [center addObserver:self
+               selector:@selector(applicationDidBecomeActive:)
+                   name:UIApplicationDidBecomeActiveNotification
+                 object:nil];
 
-        [[AZMediaMonitor sharedMonitor] refreshPlaybackState];
+    [center addObserver:self
+               selector:@selector(deviceWillLock:)
+                   name:UIApplicationProtectedDataWillBecomeUnavailable
+                 object:nil];
 
-        NSLog(@"[AZRA Gesture] Coordinator started.");
-    });
+    [center addObserver:self
+               selector:@selector(deviceDidUnlock:)
+                   name:UIApplicationProtectedDataDidBecomeAvailable
+                 object:nil];
+
+    [monitor startMonitoring];
+    [monitor refreshPlaybackState];
+
+    NSLog(@"[AZRA Gesture] Coordinator started.");
+
+    [self updateOperatingState];
 }
 
 - (void)stop {
-    dispatch_async(dispatch_get_main_queue(), ^{
 
-        if (!self.active) {
-            return;
-        }
+    if (!self.active) {
+        return;
+    }
 
-        self.active = NO;
+    self.active = NO;
 
-        [[NSNotificationCenter defaultCenter] removeObserver:self];
+    [[NSNotificationCenter defaultCenter]
+        removeObserver:self];
 
-        [[AZMediaMonitor sharedMonitor] stopMonitoring];
+    [self stopGestureProcessing];
 
-        [self stopGestureProcessing];
+    AZMediaMonitor *monitor =
+        [AZMediaMonitor sharedMonitor];
 
-        NSLog(@"[AZRA Gesture] Coordinator stopped.");
-    });
+    monitor.delegate = nil;
+    [monitor stopMonitoring];
+
+    [AZGestureEngine sharedEngine].delegate = nil;
+
+    self.playbackActive = NO;
+
+    NSLog(@"[AZRA Gesture] Coordinator stopped.");
 }
 
+#pragma mark - Playback State
+
 - (void)updatePlaybackState:(BOOL)isPlaying {
-    dispatch_async(dispatch_get_main_queue(), ^{
 
-        self.playbackActive = isPlaying;
+    self.playbackActive = isPlaying;
 
-        [self updateOperatingState];
-    });
+    [self updateOperatingState];
 }
 
 - (void)mediaMonitorPlaybackStateChanged:(BOOL)isPlaying {
-    [self updatePlaybackState:isPlaying];
+
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self updatePlaybackState:isPlaying];
+    });
 }
+
+#pragma mark - Application Lifecycle
+
+- (void)applicationWillEnterBackground:(NSNotification *)notification {
+
+    self.appInForeground = NO;
+
+    NSLog(@"[AZRA Gesture] Application entered background.");
+
+    [self updateOperatingState];
+}
+
+- (void)applicationDidBecomeActive:(NSNotification *)notification {
+
+    self.appInForeground = YES;
+
+    NSLog(@"[AZRA Gesture] Application became active.");
+
+    [self updateOperatingState];
+}
+
+#pragma mark - Device Lock State
+
+- (void)deviceWillLock:(NSNotification *)notification {
+
+    self.deviceLocked = YES;
+
+    NSLog(@"[AZRA Gesture] Protected data unavailable.");
+
+    [self updateOperatingState];
+}
+
+- (void)deviceDidUnlock:(NSNotification *)notification {
+
+    self.deviceLocked = NO;
+
+    NSLog(@"[AZRA Gesture] Protected data available.");
+
+    [self updateOperatingState];
+}
+
+#pragma mark - Operating State
 
 - (void)updateOperatingState {
 
-    BOOL shouldRun =
-        self.active &&
+    if (!self.active) {
+        [self stopGestureProcessing];
+        return;
+    }
+
+    BOOL shouldProcess =
         self.playbackActive &&
-        !self.deviceLocked;
+        !self.deviceLocked &&
+        self.appInForeground;
 
-    if (shouldRun) {
-
-        AZCameraManager *camera =
-            [AZCameraManager sharedManager];
-
-        if (!camera.isRunning) {
-            [camera startCamera];
-        }
-
-        [[AZGestureEngine sharedEngine] startRecognition];
-
+    if (shouldProcess) {
+        [self startGestureProcessing];
     } else {
-
         [self stopGestureProcessing];
     }
+}
+
+#pragma mark - Gesture Processing
+
+- (void)startGestureProcessing {
+
+    if (self.processingActive) {
+        return;
+    }
+
+    self.processingActive = YES;
+
+    AZGestureEngine *engine =
+        [AZGestureEngine sharedEngine];
+
+    [engine startRecognition];
+
+    [[AZCameraManager sharedManager] startCamera];
+
+    NSLog(@"[AZRA Gesture] Gesture processing requested.");
 }
 
 - (void)stopGestureProcessing {
 
-    [[AZGestureEngine sharedEngine] stopRecognition];
-
-    [[AZCameraManager sharedManager] stopCamera];
-}
-
-- (void)deviceWillLock {
-    dispatch_async(dispatch_get_main_queue(), ^{
-
-        self.deviceLocked = YES;
-
-        [self stopGestureProcessing];
-
-        NSLog(@"[AZRA Gesture] Device locked. Camera stopped.");
-    });
-}
-
-- (void)deviceDidUnlock {
-    dispatch_async(dispatch_get_main_queue(), ^{
-
-        self.deviceLocked = NO;
-
-        [self updateOperatingState];
-
-        NSLog(@"[AZRA Gesture] Device unlocked.");
-    });
-}
-
-- (void)applicationDidEnterBackground {
-    dispatch_async(dispatch_get_main_queue(), ^{
-
-        [self stopGestureProcessing];
-
-        NSLog(@"[AZRA Gesture] Background detected. Camera stopped.");
-    });
-}
-
-- (void)gestureEngineDidRecognizeGesture:(AZGestureType)gesture {
-
-    if (!self.active ||
-        !self.playbackActive ||
-        self.deviceLocked) {
+    if (!self.processingActive &&
+        ![AZCameraManager sharedManager].isRunning) {
         return;
     }
 
-    AZMediaController *media =
+    self.processingActive = NO;
+
+    [[AZGestureEngine sharedEngine] stopRecognition];
+
+    [[AZCameraManager sharedManager] stopCamera];
+
+    NSLog(@"[AZRA Gesture] Gesture processing stopped.");
+}
+
+#pragma mark - Gesture Commands
+
+- (void)gestureEngineDidRecognizeGesture:(AZGestureType)gesture {
+
+    if (!self.active || !self.processingActive) {
+        return;
+    }
+
+    AZMediaController *controller =
         [AZMediaController sharedController];
 
     switch (gesture) {
 
         case AZGestureTypeVolumeUp:
-            [media volumeUp];
+            [controller volumeUp];
             break;
 
         case AZGestureTypeVolumeDown:
-            [media volumeDown];
+            [controller volumeDown];
             break;
 
         case AZGestureTypeNextTrack:
-            [media nextTrack];
+            [controller nextTrack];
             break;
 
         case AZGestureTypePreviousTrack:
-            [media previousTrack];
+            [controller previousTrack];
             break;
 
         case AZGestureTypePlayPause:
-            [media togglePlayPause];
+            [controller togglePlayPause];
             break;
 
         case AZGestureTypeNone:
@@ -207,8 +283,14 @@
     }
 }
 
+#pragma mark - Cleanup
+
 - (void)dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
+
+    [[NSNotificationCenter defaultCenter]
+        removeObserver:self];
+
+    [self stopGestureProcessing];
 }
 
 @end
