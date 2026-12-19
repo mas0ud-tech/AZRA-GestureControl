@@ -14,10 +14,16 @@ AZRAControlCenter_FILES = \
 
 AZRAControlCenter_CFLAGS = -fobjc-arc
 
-AZRAControlCenter_FRAMEWORKS = UIKit
+AZRAControlCenter_FRAMEWORKS = \
+    UIKit \
+    Foundation
 
-AZRAControlCenter_PRIVATE_FRAMEWORKS = ControlCenterUIKit
+AZRAControlCenter_PRIVATE_FRAMEWORKS = \
+    ControlCenterUIKit
 
-AZRAControlCenter_INSTALL_PATH = /Library/ControlCenter/Bundles
+AZRAControlCenter_INSTALL_PATH = \
+    /Library/ControlCenter/Bundles
+
+AZRAControlCenter_BUNDLE_EXTENSION = bundle
 
 include $(THEOS_MAKE_PATH)/bundle.mk
