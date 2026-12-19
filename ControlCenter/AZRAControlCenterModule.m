@@ -1,29 +1,82 @@
 
 #import "AZRAControlCenterModule.h"
-#import "AZRAControlCenterViewController.h"
 
-@interface AZRAControlCenterModule ()
+#import <UIKit/UIKit.h>
+#import <notify.h>
 
-@property (nonatomic, strong, readwrite)
-    AZRAControlCenterViewController *contentViewController;
+static NSString *const AZRAPreferencePath =
+    @"/var/mobile/Library/Preferences/com.azra.gesturecontrol.plist";
 
-@end
+static const char *AZRAPreferenceNotification =
+    "com.azra.gesturecontrol/preferences.changed";
 
 @implementation AZRAControlCenterModule
 
-- (instancetype)init {
+#pragma mark - State
 
-    self = [super init];
+- (BOOL)isSelected {
 
-    if (self) {
+    NSDictionary *preferences =
+        [NSDictionary dictionaryWithContentsOfFile:
+            AZRAPreferencePath];
 
-        _contentViewController =
-            [[AZRAControlCenterViewController alloc]
-                initWithNibName:nil
-                         bundle:nil];
+    id value = preferences[@"Enabled"];
+
+    if (![value respondsToSelector:@selector(boolValue)]) {
+        return NO;
     }
 
-    return self;
+    return [value boolValue];
+}
+
+- (void)setSelected:(BOOL)selected {
+
+    NSMutableDictionary *preferences =
+        [NSMutableDictionary dictionaryWithContentsOfFile:
+            AZRAPreferencePath];
+
+    if (!preferences) {
+        preferences = [NSMutableDictionary dictionary];
+    }
+
+    preferences[@"Enabled"] = @(selected);
+
+    BOOL saved =
+        [preferences writeToFile:AZRAPreferencePath
+                      atomically:YES];
+
+    if (!saved) {
+        NSLog(@"[AZRA Gesture] Could not save Control Center state.");
+        return;
+    }
+
+    notify_post(AZRAPreferenceNotification);
+
+    NSLog(@"[AZRA Gesture] Control Center state: %d", selected);
+}
+
+#pragma mark - Icons
+
+- (UIImage *)iconGlyph {
+
+    if (@available(iOS 13.0, *)) {
+        return [UIImage systemImageNamed:@"hand.tap"];
+    }
+
+    return nil;
+}
+
+- (UIImage *)selectedIconGlyph {
+
+    if (@available(iOS 13.0, *)) {
+        return [UIImage systemImageNamed:@"hand.tap.fill"];
+    }
+
+    return nil;
+}
+
+- (UIColor *)selectedColor {
+    return [UIColor systemBlueColor];
 }
 
 @end
