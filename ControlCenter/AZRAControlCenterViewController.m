@@ -1,6 +1,15 @@
 
 #import "AZRAControlCenterViewController.h"
-#import "../Core/AZControlCenterModule.h"
+
+#import <UIKit/UIKit.h>
+#import <Foundation/Foundation.h>
+#import <notify.h>
+
+static NSString *const AZRAPreferencePath =
+    @"/var/mobile/Library/Preferences/com.azra.gesturecontrol.plist";
+
+static NSString *const AZRAPreferenceChangedNotification =
+    @"com.azra.gesturecontrol/preferences.changed";
 
 @interface AZRAControlCenterViewController ()
 
@@ -11,20 +20,51 @@
 
 @implementation AZRAControlCenterViewController
 
+#pragma mark - View Lifecycle
+
 - (void)viewDidLoad {
+
     [super viewDidLoad];
 
-    self.view.backgroundColor = UIColor.clearColor;
+    self.view.backgroundColor =
+        [UIColor secondarySystemBackgroundColor];
 
     [self setupInterface];
+
     [self refreshState];
 }
 
+- (void)viewWillAppear:(BOOL)animated {
+
+    [super viewWillAppear:animated];
+
+    [self refreshState];
+}
+
+#pragma mark - Interface
+
 - (void)setupInterface {
 
+    self.statusLabel = [[UILabel alloc] init];
+
+    self.statusLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    self.statusLabel.textAlignment = NSTextAlignmentCenter;
+    self.statusLabel.font =
+        [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+
+    self.statusLabel.textColor =
+        [UIColor secondaryLabelColor];
+
+    [self.view addSubview:self.statusLabel];
+
     self.toggleButton = [UIButton buttonWithType:UIButtonTypeSystem];
+
     self.toggleButton.translatesAutoresizingMaskIntoConstraints = NO;
-    self.toggleButton.layer.cornerRadius = 24.0;
+
+    self.toggleButton.titleLabel.font =
+        [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+
+    self.toggleButton.layer.cornerRadius = 12;
     self.toggleButton.clipsToBounds = YES;
 
     [self.toggleButton addTarget:self
@@ -33,71 +73,142 @@
 
     [self.view addSubview:self.toggleButton];
 
-    self.statusLabel = [[UILabel alloc] init];
-    self.statusLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.statusLabel.font =
-        [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-    self.statusLabel.textAlignment = NSTextAlignmentCenter;
-    self.statusLabel.textColor = UIColor.labelColor;
-
-    [self.view addSubview:self.statusLabel];
-
     [NSLayoutConstraint activateConstraints:@[
-        [self.toggleButton.centerXAnchor
-            constraintEqualToAnchor:self.view.centerXAnchor],
-        [self.toggleButton.topAnchor
-            constraintEqualToAnchor:self.view.topAnchor constant:12],
-        [self.toggleButton.widthAnchor constraintEqualToConstant:48],
-        [self.toggleButton.heightAnchor constraintEqualToConstant:48],
+
         [self.statusLabel.topAnchor
-            constraintEqualToAnchor:self.toggleButton.bottomAnchor
-                           constant:6],
-        [self.statusLabel.centerXAnchor
-            constraintEqualToAnchor:self.view.centerXAnchor],
-        [self.statusLabel.bottomAnchor
-            constraintLessThanOrEqualToAnchor:self.view.bottomAnchor
-                                     constant:-8]
+            constraintEqualToAnchor:self.view.topAnchor
+                           constant:12],
+
+        [self.statusLabel.leadingAnchor
+            constraintEqualToAnchor:self.view.leadingAnchor
+                           constant:12],
+
+        [self.statusLabel.trailingAnchor
+            constraintEqualToAnchor:self.view.trailingAnchor
+                           constant:-12],
+
+        [self.toggleButton.topAnchor
+            constraintEqualToAnchor:self.statusLabel.bottomAnchor
+                           constant:10],
+
+        [self.toggleButton.leadingAnchor
+            constraintEqualToAnchor:self.view.leadingAnchor
+                           constant:12],
+
+        [self.toggleButton.trailingAnchor
+            constraintEqualToAnchor:self.view.trailingAnchor
+                           constant:-12],
+
+        [self.toggleButton.bottomAnchor
+            constraintEqualToAnchor:self.view.bottomAnchor
+                           constant:-12],
+
+        [self.toggleButton.heightAnchor
+            constraintGreaterThanOrEqualToConstant:42]
     ]];
 }
 
+#pragma mark - Preferences
+
+- (NSDictionary *)readPreferences {
+
+    NSDictionary *preferences =
+        [NSDictionary dictionaryWithContentsOfFile:
+            AZRAPreferencePath];
+
+    return preferences ?: @{};
+}
+
+- (void)saveEnabledState:(BOOL)enabled {
+
+    NSMutableDictionary *preferences =
+        [[self readPreferences] mutableCopy];
+
+    preferences[@"Enabled"] = @(enabled);
+
+    BOOL saved =
+        [preferences writeToFile:AZRAPreferencePath
+                      atomically:YES];
+
+    if (!saved) {
+
+        NSLog(@"[AZRA Gesture] Failed to save preferences.");
+
+        return;
+    }
+
+    notify_post(
+        [AZRAPreferenceChangedNotification UTF8String]
+    );
+
+    NSLog(@"[AZRA Gesture] Control Center state saved: %d",
+          enabled);
+}
+
+#pragma mark - State
+
 - (void)refreshState {
-    [self refreshModuleState];
+
+    NSDictionary *preferences =
+        [self readPreferences];
+
+    id enabledValue = preferences[@"Enabled"];
+
+    self.enabled =
+        [enabledValue respondsToSelector:@selector(boolValue)]
+        ? [enabledValue boolValue]
+        : NO;
+
+    [self updateInterface];
 }
 
-- (void)refreshModuleState {
+- (void)updateInterface {
 
-    BOOL enabled =
-        [AZControlCenterModule sharedModule].isEnabled;
+    if (!self.isViewLoaded) {
+        return;
+    }
 
-    self.enabled = enabled;
+    if (self.enabled) {
 
-    NSString *symbol = enabled
-        ? @"hand.raised.fingers.spread.fill"
-        : @"hand.raised.fingers.spread";
+        self.statusLabel.text = @"Gesture Control فعال است";
 
-    [self.toggleButton setImage:
-        [UIImage systemImageNamed:symbol]
-                       forState:UIControlStateNormal];
+        [self.toggleButton
+            setTitle:@"غیرفعال کردن"
+            forState:UIControlStateNormal];
 
-    self.toggleButton.tintColor =
-        enabled ? UIColor.whiteColor : UIColor.labelColor;
+        self.toggleButton.backgroundColor =
+            [UIColor systemGreenColor];
 
-    self.toggleButton.backgroundColor = enabled
-        ? [UIColor colorWithRed:0.60 green:0.43 blue:0.27 alpha:1.0]
-        : UIColor.secondarySystemBackgroundColor;
+        [self.toggleButton setTitleColor:
+            [UIColor whiteColor]
+                              forState:UIControlStateNormal];
 
-    self.statusLabel.text = enabled
-        ? @"AZRA Gesture ON"
-        : @"AZRA Gesture OFF";
+    } else {
+
+        self.statusLabel.text = @"Gesture Control غیرفعال است";
+
+        [self.toggleButton
+            setTitle:@"فعال کردن"
+            forState:UIControlStateNormal];
+
+        self.toggleButton.backgroundColor =
+            [UIColor tertiarySystemFillColor];
+
+        [self.toggleButton setTitleColor:
+            [UIColor labelColor]
+                              forState:UIControlStateNormal];
+    }
 }
+
+#pragma mark - Toggle
 
 - (void)toggleGestureControl {
 
-    BOOL newState = !self.enabled;
+    self.enabled = !self.enabled;
 
-    [[AZControlCenterModule sharedModule] setEnabled:newState];
+    [self saveEnabledState:self.enabled];
 
-    [self refreshModuleState];
+    [self updateInterface];
 }
 
 @end
