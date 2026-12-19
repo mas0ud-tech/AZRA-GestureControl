@@ -1,18 +1,25 @@
 
 #import "AZCameraManager.h"
+#import "AZGestureEngine.h"
+
 #import <AVFoundation/AVFoundation.h>
+#import <CoreMedia/CoreMedia.h>
 
 @interface AZCameraManager () <AVCaptureVideoDataOutputSampleBufferDelegate>
 
 @property (nonatomic, readwrite, getter=isRunning) BOOL running;
+
 @property (nonatomic, strong) AVCaptureSession *captureSession;
 @property (nonatomic, strong) dispatch_queue_t cameraQueue;
+
+@property (nonatomic, assign) CFTimeInterval lastFrameProcessingTime;
 
 @end
 
 @implementation AZCameraManager
 
 + (instancetype)sharedManager {
+
     static AZCameraManager *manager;
     static dispatch_once_t onceToken;
 
@@ -24,21 +31,25 @@
 }
 
 - (instancetype)init {
+
     self = [super init];
 
     if (self) {
+
         _cameraQueue = dispatch_queue_create(
             "com.azra.gesturecontrol.camera",
             DISPATCH_QUEUE_SERIAL
         );
 
         _running = NO;
+        _lastFrameProcessingTime = 0;
     }
 
     return self;
 }
 
 - (BOOL)isCameraAuthorized {
+
     AVAuthorizationStatus status =
         [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
 
@@ -46,35 +57,16 @@
 }
 
 - (void)startCamera {
+
     dispatch_async(self.cameraQueue, ^{
 
-        if (self.running) {
+        if (self.running || self.captureSession) {
             return;
         }
 
-        AVAuthorizationStatus status =
-            [AVCaptureDevice authorizationStatusForMediaType:AVMediaTypeVideo];
+        if (![self isCameraAuthorized]) {
 
-        if (status == AVAuthorizationStatusDenied ||
-            status == AVAuthorizationStatusRestricted) {
-            NSLog(@"[AZRA Gesture] Camera access unavailable.");
-            return;
-        }
-
-        if (status == AVAuthorizationStatusNotDetermined) {
-
-            [AVCaptureDevice requestAccessForMediaType:AVMediaTypeVideo
-                                     completionHandler:^(BOOL granted) {
-
-                if (granted) {
-                    dispatch_async(self.cameraQueue, ^{
-                        [self configureAndStartCamera];
-                    });
-                } else {
-                    NSLog(@"[AZRA Gesture] Camera permission denied.");
-                }
-            }];
-
+            NSLog(@"[AZRA Gesture] Camera permission is not authorized.");
             return;
         }
 
@@ -84,10 +76,6 @@
 
 - (void)configureAndStartCamera {
 
-    if (self.running) {
-        return;
-    }
-
     AVCaptureDevice *frontCamera =
         [AVCaptureDevice defaultDeviceWithDeviceType:
             AVCaptureDeviceTypeBuiltInWideAngleCamera
@@ -95,13 +83,15 @@
             position:AVCaptureDevicePositionFront];
 
     if (!frontCamera) {
+
         NSLog(@"[AZRA Gesture] Front camera not found.");
         return;
     }
 
     NSError *error = nil;
 
-    AVCaptureSession *session = [[AVCaptureSession alloc] init];
+    AVCaptureSession *session =
+        [[AVCaptureSession alloc] init];
 
     session.sessionPreset = AVCaptureSessionPreset640x480;
 
@@ -110,11 +100,13 @@
                                               error:&error];
 
     if (!input || error) {
+
         NSLog(@"[AZRA Gesture] Camera input error: %@", error);
         return;
     }
 
     if (![session canAddInput:input]) {
+
         NSLog(@"[AZRA Gesture] Cannot add camera input.");
         return;
     }
@@ -132,6 +124,7 @@
     };
 
     if (![session canAddOutput:output]) {
+
         NSLog(@"[AZRA Gesture] Cannot add video output.");
         return;
     }
@@ -162,6 +155,7 @@
         }
 
         self.running = NO;
+        self.lastFrameProcessingTime = 0;
 
         NSLog(@"[AZRA Gesture] Camera stopped.");
     });
@@ -171,7 +165,31 @@
  didOutputSampleBuffer:(CMSampleBufferRef)sampleBuffer
        fromConnection:(AVCaptureConnection *)connection {
 
-    // Video frames will be processed by AZRA Gesture Engine.
+    if (!self.running || !sampleBuffer) {
+        return;
+    }
+
+    AZGestureEngine *engine =
+        [AZGestureEngine sharedEngine];
+
+    if (!engine.isEnabled) {
+        return;
+    }
+
+    /*
+     Limit Vision processing to approximately 8 FPS
+     to reduce CPU and battery consumption.
+    */
+
+    CFTimeInterval now = CACurrentMediaTime();
+
+    if (now - self.lastFrameProcessingTime < 0.125) {
+        return;
+    }
+
+    self.lastFrameProcessingTime = now;
+
+    [engine processSampleBuffer:sampleBuffer];
 }
 
 @end
