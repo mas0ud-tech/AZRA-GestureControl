@@ -1,0 +1,28 @@
+
+# Theos build output
+.theos/
+packages/
+obj/
+
+# Compiled binaries
+*.deb
+*.dylib
+*.o
+*.a
+*.dSYM/
+
+# Temporary files
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+
+# Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# Local configuration
+.env
+.env.local
