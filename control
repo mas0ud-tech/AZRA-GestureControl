@@ -1,0 +1,10 @@
+
+Package: com.azra.gesturecontrol
+Name: AZRA Gesture Control
+Version: 0.1.0
+Architecture: iphoneos-arm64
+Description: Gesture-based music and volume control for iOS.
+Maintainer: AZRA Team
+Author: AZRA
+Section: Tweaks
+Depends: mobilesubstrate
