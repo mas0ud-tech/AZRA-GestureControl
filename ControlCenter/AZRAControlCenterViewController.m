@@ -1,43 +1,38 @@
 
 #import "AZRAControlCenterViewController.h"
 
-#import <UIKit/UIKit.h>
-#import <Foundation/Foundation.h>
 #import <notify.h>
 
 static NSString *const AZRAPreferencePath =
     @"/var/mobile/Library/Preferences/com.azra.gesturecontrol.plist";
 
-static NSString *const AZRAPreferenceChangedNotification =
-    @"com.azra.gesturecontrol/preferences.changed";
+static const char *AZRAPreferenceNotification =
+    "com.azra.gesturecontrol/preferences.changed";
 
 @interface AZRAControlCenterViewController ()
 
-@property (nonatomic, strong) UIButton *toggleButton;
+@property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *statusLabel;
+@property (nonatomic, strong) UIButton *toggleButton;
 
 @end
 
 @implementation AZRAControlCenterViewController
 
-#pragma mark - View Lifecycle
+#pragma mark - Lifecycle
 
 - (void)viewDidLoad {
-
     [super viewDidLoad];
 
     self.view.backgroundColor =
         [UIColor secondarySystemBackgroundColor];
 
     [self setupInterface];
-
     [self refreshState];
 }
 
 - (void)viewWillAppear:(BOOL)animated {
-
     [super viewWillAppear:animated];
-
     [self refreshState];
 }
 
@@ -45,84 +40,90 @@ static NSString *const AZRAPreferenceChangedNotification =
 
 - (void)setupInterface {
 
+    UIStackView *stack =
+        [[UIStackView alloc] init];
+
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentCenter;
+    stack.distribution = UIStackViewDistributionEqualSpacing;
+    stack.spacing = 12.0;
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+
+    self.titleLabel = [[UILabel alloc] init];
+    self.titleLabel.text = @"AZRA Gesture Control";
+    self.titleLabel.font =
+        [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    self.titleLabel.textColor = UIColor.labelColor;
+
     self.statusLabel = [[UILabel alloc] init];
-
-    self.statusLabel.translatesAutoresizingMaskIntoConstraints = NO;
-    self.statusLabel.textAlignment = NSTextAlignmentCenter;
     self.statusLabel.font =
-        [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-
+        [UIFont systemFontOfSize:13 weight:UIFontWeightRegular];
     self.statusLabel.textColor =
-        [UIColor secondaryLabelColor];
+        UIColor.secondaryLabelColor;
 
-    [self.view addSubview:self.statusLabel];
-
-    self.toggleButton = [UIButton buttonWithType:UIButtonTypeSystem];
-
-    self.toggleButton.translatesAutoresizingMaskIntoConstraints = NO;
+    self.toggleButton =
+        [UIButton buttonWithType:UIButtonTypeSystem];
 
     self.toggleButton.titleLabel.font =
-        [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+        [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
 
-    self.toggleButton.layer.cornerRadius = 12;
-    self.toggleButton.clipsToBounds = YES;
+    self.toggleButton.layer.cornerRadius = 12.0;
+    self.toggleButton.contentEdgeInsets =
+        UIEdgeInsetsMake(10, 24, 10, 24);
 
     [self.toggleButton addTarget:self
                           action:@selector(toggleGestureControl)
                 forControlEvents:UIControlEventTouchUpInside];
 
-    [self.view addSubview:self.toggleButton];
+    [stack addArrangedSubview:self.titleLabel];
+    [stack addArrangedSubview:self.statusLabel];
+    [stack addArrangedSubview:self.toggleButton];
+
+    [self.view addSubview:stack];
 
     [NSLayoutConstraint activateConstraints:@[
+        [stack.centerXAnchor
+            constraintEqualToAnchor:self.view.centerXAnchor],
 
-        [self.statusLabel.topAnchor
-            constraintEqualToAnchor:self.view.topAnchor
-                           constant:12],
+        [stack.centerYAnchor
+            constraintEqualToAnchor:self.view.centerYAnchor],
 
-        [self.statusLabel.leadingAnchor
-            constraintEqualToAnchor:self.view.leadingAnchor
-                           constant:12],
+        [stack.leadingAnchor
+            constraintGreaterThanOrEqualToAnchor:
+                self.view.leadingAnchor constant:12],
 
-        [self.statusLabel.trailingAnchor
-            constraintEqualToAnchor:self.view.trailingAnchor
-                           constant:-12],
-
-        [self.toggleButton.topAnchor
-            constraintEqualToAnchor:self.statusLabel.bottomAnchor
-                           constant:10],
-
-        [self.toggleButton.leadingAnchor
-            constraintEqualToAnchor:self.view.leadingAnchor
-                           constant:12],
-
-        [self.toggleButton.trailingAnchor
-            constraintEqualToAnchor:self.view.trailingAnchor
-                           constant:-12],
-
-        [self.toggleButton.bottomAnchor
-            constraintEqualToAnchor:self.view.bottomAnchor
-                           constant:-12],
-
-        [self.toggleButton.heightAnchor
-            constraintGreaterThanOrEqualToConstant:42]
+        [stack.trailingAnchor
+            constraintLessThanOrEqualToAnchor:
+                self.view.trailingAnchor constant:-12]
     ]];
 }
 
 #pragma mark - Preferences
 
-- (NSDictionary *)readPreferences {
+- (BOOL)readEnabledPreference {
 
     NSDictionary *preferences =
         [NSDictionary dictionaryWithContentsOfFile:
             AZRAPreferencePath];
 
-    return preferences ?: @{};
+    id value = preferences[@"Enabled"];
+
+    if (![value respondsToSelector:@selector(boolValue)]) {
+        return NO;
+    }
+
+    return [value boolValue];
 }
 
-- (void)saveEnabledState:(BOOL)enabled {
+- (void)writeEnabledPreference:(BOOL)enabled {
 
     NSMutableDictionary *preferences =
-        [[self readPreferences] mutableCopy];
+        [NSMutableDictionary dictionaryWithContentsOfFile:
+            AZRAPreferencePath];
+
+    if (!preferences) {
+        preferences = [NSMutableDictionary dictionary];
+    }
 
     preferences[@"Enabled"] = @(enabled);
 
@@ -131,84 +132,58 @@ static NSString *const AZRAPreferenceChangedNotification =
                       atomically:YES];
 
     if (!saved) {
-
         NSLog(@"[AZRA Gesture] Failed to save preferences.");
-
         return;
     }
 
-    notify_post(
-        [AZRAPreferenceChangedNotification UTF8String]
-    );
-
-    NSLog(@"[AZRA Gesture] Control Center state saved: %d",
-          enabled);
+    notify_post(AZRAPreferenceNotification);
 }
 
 #pragma mark - State
 
 - (void)refreshState {
 
-    NSDictionary *preferences =
-        [self readPreferences];
-
-    id enabledValue = preferences[@"Enabled"];
-
-    self.enabled =
-        [enabledValue respondsToSelector:@selector(boolValue)]
-        ? [enabledValue boolValue]
-        : NO;
-
-    [self updateInterface];
-}
-
-- (void)updateInterface {
-
-    if (!self.isViewLoaded) {
-        return;
-    }
+    self.enabled = [self readEnabledPreference];
 
     if (self.enabled) {
 
-        self.statusLabel.text = @"Gesture Control فعال است";
+        self.statusLabel.text = @"Gesture Control is enabled";
 
         [self.toggleButton
-            setTitle:@"غیرفعال کردن"
+            setTitle:@"Turn Off"
             forState:UIControlStateNormal];
 
         self.toggleButton.backgroundColor =
             [UIColor systemGreenColor];
 
         [self.toggleButton setTitleColor:
-            [UIColor whiteColor]
-                              forState:UIControlStateNormal];
+            UIColor.whiteColor
+            forState:UIControlStateNormal];
 
     } else {
 
-        self.statusLabel.text = @"Gesture Control غیرفعال است";
+        self.statusLabel.text = @"Gesture Control is disabled";
 
         [self.toggleButton
-            setTitle:@"فعال کردن"
+            setTitle:@"Turn On"
             forState:UIControlStateNormal];
 
         self.toggleButton.backgroundColor =
             [UIColor tertiarySystemFillColor];
 
         [self.toggleButton setTitleColor:
-            [UIColor labelColor]
-                              forState:UIControlStateNormal];
+            UIColor.labelColor
+            forState:UIControlStateNormal];
     }
 }
 
-#pragma mark - Toggle
-
 - (void)toggleGestureControl {
 
-    self.enabled = !self.enabled;
+    BOOL newState = !self.enabled;
 
-    [self saveEnabledState:self.enabled];
+    [self writeEnabledPreference:newState];
 
-    [self updateInterface];
+    [self refreshState];
 }
 
 @end
