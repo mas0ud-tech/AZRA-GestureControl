@@ -9,8 +9,7 @@ include $(THEOS)/makefiles/common.mk
 BUNDLE_NAME = AZRAControlCenter
 
 AZRAControlCenter_FILES = \
-    AZRAControlCenterModule.m \
-    AZRAControlCenterViewController.m
+    AZRAControlCenterModule.m
 
 AZRAControlCenter_CFLAGS = -fobjc-arc
 
@@ -23,7 +22,5 @@ AZRAControlCenter_PRIVATE_FRAMEWORKS = \
 
 AZRAControlCenter_INSTALL_PATH = \
     /Library/ControlCenter/Bundles
-
-AZRAControlCenter_BUNDLE_EXTENSION = bundle
 
 include $(THEOS_MAKE_PATH)/bundle.mk
