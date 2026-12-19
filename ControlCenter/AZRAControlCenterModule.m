@@ -1,3 +1,4 @@
+
 #import "AZRAControlCenterModule.h"
 #import "AZRAControlCenterViewController.h"
 
@@ -11,9 +12,11 @@
 @implementation AZRAControlCenterModule
 
 - (instancetype)init {
+
     self = [super init];
 
     if (self) {
+
         _contentViewController =
             [[AZRAControlCenterViewController alloc]
                 initWithNibName:nil
@@ -21,6 +24,11 @@
     }
 
     return self;
+}
+
+- (UIViewController *)contentViewControllerForContext:(id)context {
+
+    return self.contentViewController;
 }
 
 @end
