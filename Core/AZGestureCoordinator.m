@@ -11,17 +11,15 @@
 @interface AZGestureCoordinator ()
 
 @property (nonatomic, assign, readwrite, getter=isActive) BOOL active;
-
 @property (nonatomic, assign) BOOL playbackActive;
 @property (nonatomic, assign) BOOL deviceLocked;
-@property (nonatomic, assign) BOOL appInForeground;
 @property (nonatomic, assign) BOOL processingActive;
 
 @end
 
 @implementation AZGestureCoordinator
 
-#pragma mark - Initialization
+#pragma mark - Singleton
 
 + (instancetype)sharedCoordinator {
 
@@ -35,26 +33,28 @@
     return coordinator;
 }
 
+#pragma mark - Initialization
+
 - (instancetype)init {
 
     self = [super init];
 
     if (self) {
+
         _active = NO;
         _playbackActive = NO;
-        _deviceLocked = NO;
         _processingActive = NO;
 
-        UIApplicationState state =
-            [UIApplication sharedApplication].applicationState;
+        UIApplication *application =
+            [UIApplication sharedApplication];
 
-        _appInForeground = (state == UIApplicationStateActive);
+        _deviceLocked = !application.protectedDataAvailable;
     }
 
     return self;
 }
 
-#pragma mark - Start / Stop
+#pragma mark - Start
 
 - (void)start {
 
@@ -78,16 +78,6 @@
         [NSNotificationCenter defaultCenter];
 
     [center addObserver:self
-               selector:@selector(applicationWillEnterBackground:)
-                   name:UIApplicationDidEnterBackgroundNotification
-                 object:nil];
-
-    [center addObserver:self
-               selector:@selector(applicationDidBecomeActive:)
-                   name:UIApplicationDidBecomeActiveNotification
-                 object:nil];
-
-    [center addObserver:self
                selector:@selector(deviceWillLock:)
                    name:UIApplicationProtectedDataWillBecomeUnavailable
                  object:nil];
@@ -104,6 +94,8 @@
 
     [self updateOperatingState];
 }
+
+#pragma mark - Stop
 
 - (void)stop {
 
@@ -131,7 +123,7 @@
     NSLog(@"[AZRA Gesture] Coordinator stopped.");
 }
 
-#pragma mark - Playback State
+#pragma mark - Playback
 
 - (void)updatePlaybackState:(BOOL)isPlaying {
 
@@ -143,31 +135,12 @@
 - (void)mediaMonitorPlaybackStateChanged:(BOOL)isPlaying {
 
     dispatch_async(dispatch_get_main_queue(), ^{
+
         [self updatePlaybackState:isPlaying];
     });
 }
 
-#pragma mark - Application Lifecycle
-
-- (void)applicationWillEnterBackground:(NSNotification *)notification {
-
-    self.appInForeground = NO;
-
-    NSLog(@"[AZRA Gesture] Application entered background.");
-
-    [self updateOperatingState];
-}
-
-- (void)applicationDidBecomeActive:(NSNotification *)notification {
-
-    self.appInForeground = YES;
-
-    NSLog(@"[AZRA Gesture] Application became active.");
-
-    [self updateOperatingState];
-}
-
-#pragma mark - Device Lock State
+#pragma mark - Lock State
 
 - (void)deviceWillLock:(NSNotification *)notification {
 
@@ -198,8 +171,7 @@
 
     BOOL shouldProcess =
         self.playbackActive &&
-        !self.deviceLocked &&
-        self.appInForeground;
+        !self.deviceLocked;
 
     if (shouldProcess) {
         [self startGestureProcessing];
@@ -208,7 +180,7 @@
     }
 }
 
-#pragma mark - Gesture Processing
+#pragma mark - Start Processing
 
 - (void)startGestureProcessing {
 
@@ -218,22 +190,16 @@
 
     self.processingActive = YES;
 
-    AZGestureEngine *engine =
-        [AZGestureEngine sharedEngine];
-
-    [engine startRecognition];
+    [[AZGestureEngine sharedEngine] startRecognition];
 
     [[AZCameraManager sharedManager] startCamera];
 
     NSLog(@"[AZRA Gesture] Gesture processing requested.");
 }
 
-- (void)stopGestureProcessing {
+#pragma mark - Stop Processing
 
-    if (!self.processingActive &&
-        ![AZCameraManager sharedManager].isRunning) {
-        return;
-    }
+- (void)stopGestureProcessing {
 
     self.processingActive = NO;
 
@@ -248,7 +214,11 @@
 
 - (void)gestureEngineDidRecognizeGesture:(AZGestureType)gesture {
 
-    if (!self.active || !self.processingActive) {
+    if (!self.active ||
+        !self.processingActive ||
+        self.deviceLocked ||
+        !self.playbackActive) {
+
         return;
     }
 
