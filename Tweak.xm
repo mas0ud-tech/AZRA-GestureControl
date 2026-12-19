@@ -1,48 +1,57 @@
 
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
+#import <CoreFoundation/CoreFoundation.h>
 
 #import "Core/AZGestureCoordinator.h"
 
 static NSString *const AZRAPreferencePath =
     @"/var/mobile/Library/Preferences/com.azra.gesturecontrol.plist";
 
+static CFStringRef const AZRAPreferenceNotification =
+    CFSTR("com.azra.gesturecontrol/preferences.changed");
+
 static BOOL AZRAGestureEnabled = NO;
 
-static void AZRALoadPreferences(void) {
+#pragma mark - Preferences
+
+static BOOL AZRAReadEnabledPreference(void) {
 
     NSDictionary *preferences =
-        [NSDictionary dictionaryWithContentsOfFile:AZRAPreferencePath];
+        [NSDictionary dictionaryWithContentsOfFile:
+            AZRAPreferencePath];
 
-    id enabledValue = preferences[@"Enabled"];
+    id value = preferences[@"Enabled"];
 
-    AZRAGestureEnabled =
-        [enabledValue respondsToSelector:@selector(boolValue)]
-        ? [enabledValue boolValue]
-        : NO;
+    if (![value respondsToSelector:@selector(boolValue)]) {
+        return NO;
+    }
+
+    return [value boolValue];
 }
 
-static void AZRASynchronizeCoordinator(void) {
+#pragma mark - Coordinator
+
+static void AZRAApplyPreferences(void) {
+
+    BOOL enabled = AZRAReadEnabledPreference();
+
+    AZRAGestureEnabled = enabled;
 
     AZGestureCoordinator *coordinator =
         [AZGestureCoordinator sharedCoordinator];
 
-    if (AZRAGestureEnabled) {
+    if (enabled) {
         [coordinator start];
     } else {
         [coordinator stop];
     }
+
+    NSLog(@"[AZRA Gesture] Preferences applied: %d",
+          enabled);
 }
 
-static void AZRAApplyPreferences(void) {
-
-    AZRALoadPreferences();
-
-    AZRASynchronizeCoordinator();
-
-    NSLog(@"[AZRA Gesture] Preferences applied. Enabled: %d",
-          AZRAGestureEnabled);
-}
+#pragma mark - Notification
 
 static void AZRAPreferenceChanged(
     CFNotificationCenterRef center,
@@ -57,14 +66,17 @@ static void AZRAPreferenceChanged(
     });
 }
 
+#pragma mark - Initialization
+
 %ctor {
+
     @autoreleasepool {
 
         CFNotificationCenterAddObserver(
             CFNotificationCenterGetDarwinNotifyCenter(),
             NULL,
             AZRAPreferenceChanged,
-            CFSTR("com.azra.gesturecontrol/preferences.changed"),
+            AZRAPreferenceNotification,
             NULL,
             CFNotificationSuspensionBehaviorCoalesce
         );
