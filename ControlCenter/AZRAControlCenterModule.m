@@ -26,9 +26,4 @@
     return self;
 }
 
-- (UIViewController *)contentViewControllerForContext:(id)context {
-
-    return self.contentViewController;
-}
-
 @end
