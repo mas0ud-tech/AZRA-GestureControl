@@ -37,7 +37,6 @@ static const char *AZRAPreferenceNotification =
 
     if (![preferences writeToFile:AZRAPreferencePath
                        atomically:YES]) {
-
         NSLog(@"[AZRA Gesture] Failed to save preferences.");
         return;
     }
@@ -51,16 +50,20 @@ static const char *AZRAPreferenceNotification =
 
 - (UIImage *)iconGlyph {
 
-    return [UIImage imageNamed:@"icon"
-                      inBundle:[NSBundle bundleForClass:self.class]
- compatibleWithTraitCollection:nil];
+    if (@available(iOS 13.0, *)) {
+        return [UIImage systemImageNamed:@"hand.tap"];
+    }
+
+    return nil;
 }
 
 - (UIImage *)selectedIconGlyph {
 
-    return [UIImage imageNamed:@"icon-selected"
-                      inBundle:[NSBundle bundleForClass:self.class]
- compatibleWithTraitCollection:nil];
+    if (@available(iOS 13.0, *)) {
+        return [UIImage systemImageNamed:@"hand.tap.fill"];
+    }
+
+    return nil;
 }
 
 - (UIColor *)selectedColor {
