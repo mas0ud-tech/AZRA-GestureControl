@@ -1,6 +1,8 @@
 
 TARGET := iphone:clang:latest:15.0
 
+INSTALL_TARGET_PROCESSES = SpringBoard
+
 include $(THEOS)/makefiles/common.mk
 
 BUNDLE_NAME = AZRAControlCenter
