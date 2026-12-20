@@ -12,7 +12,7 @@ static const char *AZRAPreferenceNotification =
 
 @implementation AZRAControlCenterModule
 
-#pragma mark - Module State
+#pragma mark - State
 
 - (BOOL)isSelected {
 
@@ -20,13 +20,7 @@ static const char *AZRAPreferenceNotification =
         [NSDictionary dictionaryWithContentsOfFile:
             AZRAPreferencePath];
 
-    id value = preferences[@"Enabled"];
-
-    if (![value respondsToSelector:@selector(boolValue)]) {
-        return NO;
-    }
-
-    return [value boolValue];
+    return [preferences[@"Enabled"] boolValue];
 }
 
 - (void)setSelected:(BOOL)selected {
@@ -41,39 +35,32 @@ static const char *AZRAPreferenceNotification =
 
     preferences[@"Enabled"] = @(selected);
 
-    BOOL saved =
-        [preferences writeToFile:AZRAPreferencePath
-                      atomically:YES];
+    if (![preferences writeToFile:AZRAPreferencePath
+                       atomically:YES]) {
 
-    if (!saved) {
         NSLog(@"[AZRA Gesture] Failed to save preferences.");
         return;
     }
 
     notify_post(AZRAPreferenceNotification);
 
-    NSLog(@"[AZRA Gesture] Control Center state: %d",
-          selected);
+    NSLog(@"[AZRA Gesture] Enabled: %d", selected);
 }
 
-#pragma mark - Module Appearance
+#pragma mark - Icons
 
 - (UIImage *)iconGlyph {
 
-    if (@available(iOS 13.0, *)) {
-        return [UIImage systemImageNamed:@"hand.tap"];
-    }
-
-    return nil;
+    return [UIImage imageNamed:@"icon"
+                      inBundle:[NSBundle bundleForClass:self.class]
+ compatibleWithTraitCollection:nil];
 }
 
 - (UIImage *)selectedIconGlyph {
 
-    if (@available(iOS 13.0, *)) {
-        return [UIImage systemImageNamed:@"hand.tap.fill"];
-    }
-
-    return nil;
+    return [UIImage imageNamed:@"icon-selected"
+                      inBundle:[NSBundle bundleForClass:self.class]
+ compatibleWithTraitCollection:nil];
 }
 
 - (UIColor *)selectedColor {
